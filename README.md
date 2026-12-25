@@ -11,7 +11,7 @@
 
 Open the link on every phone in your group. Tap **Allow tilt and connect**.
 Every phone becomes a drop in the same shared pool — your drop moves with
-the tilt of your phone, and every phone renders the same wave interference
+the tilt of your phone (without a tilt sensor, drag it with a finger), and every phone renders the same wave interference
 field, summed from all live drops. Watchable forever.
 
 Toggle **river mode** to add a flow bias toward the center of the canvas:
@@ -23,7 +23,7 @@ same data, two different visual registers.
 1. Each phone joins a shared **Yjs document** over **y-webrtc** via a
    self-hosted signaling server.
 2. Every 200 ms, each peer publishes `{x, y, hue, ts}` into Yjs awareness.
-3. At 30 fps, each phone renders an 80×80 grid where every cell sums sines
+3. At 30 fps, each phone renders a grid of about 6,400 square cells where every cell sums sines
    over all live peers: `sin(2π · (distance · FREQUENCY − meshNow · SPEED)) · falloff`.
 4. The grid is upscaled to fullscreen via `image-rendering: pixelated` — the
    chunky aesthetic is intentional.
@@ -39,7 +39,7 @@ drop's `(x, y, hue)` and a timestamp — nothing else.
 
 - **Mode A** — pure GitHub Pages. ([ADR 0001](docs/adr/0001-deployment-mode.md))
 - **WebRTC** — Yjs + y-webrtc with self-hosted signaling and TURN.
-- **Render** — Canvas 2D, 80×80 grid upscaled with `image-rendering: pixelated`. No WebGL.
+- **Render** — Canvas 2D, about 6,400 square cells upscaled with `image-rendering: pixelated`. No WebGL.
 
 ## Run it locally
 
