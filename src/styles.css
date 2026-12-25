@@ -113,6 +113,8 @@ body,
   height: 100%;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+  /* A finger moves the drop, not the page. */
+  touch-action: none;
 }
 
 .tide-mydot {
@@ -134,8 +136,8 @@ body,
 .tide-hud {
   position: absolute;
   top: max(env(safe-area-inset-top), 1rem);
-  left: 50%;
-  transform: translateX(-50%);
+  /* On the left: Invite and ⚙ are on the right. */
+  left: 0.75rem;
   display: flex;
   gap: 0.5rem;
   font-size: 0.75rem;

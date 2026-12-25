@@ -3,6 +3,7 @@ import { useTilt } from "@baditaflorin/mesh-common";
 import { createRoomSync } from "../sync/yjsRoom";
 import { createClockSync } from "../sync/clockSync";
 import { maybeFetchTurnCredentials } from "../sync/iceConfig";
+import { gridFor } from "./grid";
 
 type Awareness = {
   clientID: number;
@@ -23,7 +24,6 @@ type Props = {
   intensity: number;
 };
 
-const GRID = 80;
 const FRAME_INTERVAL_MS = 1000 / 30;
 const WAVE_SPEED = 0.0006; // phase advance per ms
 const FREQUENCY = 14; // cycles per virtual-pool diagonal
@@ -31,11 +31,15 @@ const FREQUENCY = 14; // cycles per virtual-pool diagonal
 export function TidePool({ roomId, hue, mode, intensity }: Props) {
   const [armed, setArmed] = useState(false);
   const tilt = useTilt({ armed });
-  const motionGranted = tilt.ready;
+  // `ready` only says that nobody refused. A computer, or a phone without the sensor, is "ready" and
+  // never sends a reading: then the finger moves the drop.
+  const hasTilt = tilt.ready && (tilt.beta !== null || tilt.gamma !== null);
   const permissionError = tilt.error;
   const [peers, setPeers] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const myPosRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+  const [myPos, setMyPos] = useState({ x: 0.5, y: 0.5 });
+  const myPosRef = useRef(myPos);
+  myPosRef.current = myPos;
   const dropsRef = useRef<Drop[]>([]);
 
   const mesh = useMemo(() => {
@@ -57,15 +61,15 @@ export function TidePool({ roomId, hue, mode, intensity }: Props) {
     };
   }, [mesh]);
 
-  // DeviceOrientation -> myPos. Default to center if not granted.
+  // DeviceOrientation -> myPos. The drop stays in the middle until there is a reading or a finger.
   useEffect(() => {
-    if (!armed || !motionGranted) return;
+    if (!armed || !hasTilt) return;
     const gamma = tilt.gamma ?? 0; // -90..90 left/right
     const beta = tilt.beta ?? 0; // -180..180 front/back
     const x = clamp01(0.5 + gamma / 60);
     const y = clamp01(0.5 + (beta - 30) / 60);
-    myPosRef.current = { x, y };
-  }, [armed, motionGranted, tilt.gamma, tilt.beta]);
+    setMyPos({ x, y });
+  }, [armed, hasTilt, tilt.gamma, tilt.beta]);
 
   // Touch fallback: drag finger to move "drop"
   useEffect(() => {
@@ -73,12 +77,13 @@ export function TidePool({ roomId, hue, mode, intensity }: Props) {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
     const onMove = (e: PointerEvent) => {
-      if (motionGranted) return; // tilt is authoritative when active
+      if (hasTilt) return; // tilt is authoritative when active
+      if (e.pointerType === "mouse" && e.buttons === 0) return; // passing over is not dragging
       const rect = canvas.getBoundingClientRect();
-      myPosRef.current = {
+      setMyPos({
         x: clamp01((e.clientX - rect.left) / rect.width),
         y: clamp01((e.clientY - rect.top) / rect.height),
-      };
+      });
     };
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerdown", onMove);
@@ -86,7 +91,7 @@ export function TidePool({ roomId, hue, mode, intensity }: Props) {
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerdown", onMove);
     };
-  }, [armed, motionGranted]);
+  }, [armed, hasTilt]);
 
   // Publish my drop awareness, read others
   useEffect(() => {
@@ -136,16 +141,15 @@ export function TidePool({ roomId, hue, mode, intensity }: Props) {
     };
   }, [mesh, hue]);
 
-  // Render loop (30 fps), downsampled grid scaled with image-rendering:pixelated
+  // Render loop (30 fps), downsampled grid with square cells, scaled with image-rendering:pixelated
   useEffect(() => {
     if (!mesh) return undefined;
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
-    canvas.width = GRID;
-    canvas.height = GRID;
     const ctx = canvas.getContext("2d");
     if (!ctx) return undefined;
-    const img = ctx.createImageData(GRID, GRID);
+    let grid = gridFor(1, 1);
+    let img = ctx.createImageData(1, 1);
 
     let raf = 0;
     let last = 0;
@@ -155,12 +159,20 @@ export function TidePool({ roomId, hue, mode, intensity }: Props) {
       if (now - last < FRAME_INTERVAL_MS) return;
       last = now;
 
+      const fit = gridFor(canvas.clientWidth, canvas.clientHeight);
+      if (img.width !== fit.cols || img.height !== fit.rows) {
+        grid = fit;
+        canvas.width = fit.cols;
+        canvas.height = fit.rows;
+        img = ctx.createImageData(fit.cols, fit.rows);
+      }
+
       const t = mesh.clock.meshNow();
       const drops = dropsRef.current;
       const dropCount = drops.length;
       if (dropCount === 0) {
         ctx.fillStyle = "#080816";
-        ctx.fillRect(0, 0, GRID, GRID);
+        ctx.fillRect(0, 0, grid.cols, grid.rows);
         return;
       }
 
@@ -181,15 +193,15 @@ export function TidePool({ roomId, hue, mode, intensity }: Props) {
       const cy = 0.5;
       const phase = t * WAVE_SPEED;
 
-      for (let gy = 0; gy < GRID; gy++) {
-        const yn = gy / (GRID - 1);
-        for (let gx = 0; gx < GRID; gx++) {
-          const xn = gx / (GRID - 1);
+      for (let gy = 0; gy < grid.rows; gy++) {
+        const yn = gy / (grid.rows - 1);
+        for (let gx = 0; gx < grid.cols; gx++) {
+          const xn = gx / (grid.cols - 1);
           let acc = 0;
           for (let i = 0; i < dropCount; i++) {
             const d = drops[i]!;
-            const dx = xn - d.x;
-            const dy = yn - d.y;
+            const dx = (xn - d.x) * grid.width;
+            const dy = (yn - d.y) * grid.height;
             const dist = Math.sqrt(dx * dx + dy * dy);
             const falloff = 1 / (1 + 6 * dist * dist);
             acc += Math.sin((dist * FREQUENCY - phase) * Math.PI * 2) * falloff;
@@ -220,7 +232,7 @@ export function TidePool({ roomId, hue, mode, intensity }: Props) {
           const light = 12 + 44 * (0.5 + 0.5 * norm);
           const sat = 75;
           const [r, g, b] = hslToRgb(meanHue / 360, sat / 100, light / 100);
-          const idx = (gy * GRID + gx) * 4;
+          const idx = (gy * grid.cols + gx) * 4;
           data[idx] = r;
           data[idx + 1] = g;
           data[idx + 2] = b;
@@ -241,7 +253,7 @@ export function TidePool({ roomId, hue, mode, intensity }: Props) {
         <h1>mesh-tide-pool</h1>
         <p>
           Each phone is a drop in a shared 2D pool. Tilt your phone (or drag a finger) to move your
-          drop; every phone renders the same wave interference pattern from all drops at once.
+          drop; every phone draws the waves of all the drops at once.
         </p>
         <button type="button" className="tide-arm-button" onClick={() => setArmed(true)}>
           Allow tilt and connect
@@ -254,15 +266,14 @@ export function TidePool({ roomId, hue, mode, intensity }: Props) {
     );
   }
 
-  const myDot = myPosRef.current;
   return (
     <div className="tide-stage">
       <canvas ref={canvasRef} className="tide-canvas" />
       <div
         className="tide-mydot"
         style={{
-          left: `${myDot.x * 100}%`,
-          top: `${myDot.y * 100}%`,
+          left: `${myPos.x * 100}%`,
+          top: `${myPos.y * 100}%`,
           background: `hsl(${hue}, 90%, 65%)`,
         }}
       />
